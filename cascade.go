@@ -170,6 +170,28 @@ func (c *cascader) record(table string, p pred, n int64) {
 	fmt.Fprintf(os.Stderr, "DELETE FROM %s WHERE %s %v -> %d\n", quoteIdent(table), p.sql, p.args, n)
 }
 
+// analyze counts the rows each planned DELETE would hit without writing. The
+// predicates come from the untouched data, so the totals are exact, except for
+// rows the delete path only finds through a self-referencing foreign key.
+func (c *cascader) analyze(ctx context.Context, p deletePlan) error {
+	for _, table := range p.order {
+		if err := c.count(ctx, table, p.preds[table]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *cascader) count(ctx context.Context, table string, p pred) error {
+	var n int64
+	if err := c.tx.QueryRow(ctx, "SELECT count(*) FROM "+quoteIdent(table)+" WHERE "+p.sql, p.args...).Scan(&n); err != nil {
+		return err
+	}
+	c.counts[table] += n
+	fmt.Fprintf(os.Stderr, "count %s WHERE %s %v -> %d\n", quoteIdent(table), p.sql, p.args, n)
+	return nil
+}
+
 // loadFKs reads the whole foreign key graph once per run.
 func loadFKs(ctx context.Context, tx pgx.Tx) (map[string][]fkEdge, map[fkKey]fkEdge, error) {
 	rows, err := tx.Query(ctx, `
@@ -336,6 +358,21 @@ func buildPlan(root, column, value string, edgesByParent map[string][]fkEdge) (d
 		preds[table] = pred{sql: strings.Join(branches, " OR "), args: args}
 	}
 	return deletePlan{order: order, preds: preds}, nil
+}
+
+// qualifyTable resolves a name through search_path, so an unqualified "room"
+// gets the same schema.table form that the FK snapshot is keyed by.
+func qualifyTable(ctx context.Context, tx pgx.Tx, table string) (string, error) {
+	var qualified string
+	err := tx.QueryRow(ctx, `
+SELECT n.nspname || '.' || c.relname
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.oid = to_regclass($1)`, table).Scan(&qualified)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("table %q not found", table)
+	}
+	return qualified, err
 }
 
 func quoteIdent(name string) string {
