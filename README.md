@@ -16,7 +16,7 @@ pg-tools --dsn "postgres://user:pass@localhost:5432/mydb?sslmode=disable" --appl
   - `detail`：复刻原 TS 脚本，撞外键错误后从 PostgreSQL 错误详情里解析键值，递归删除。
 - 支持 `schema.table` 形式的表名、复合外键（`plan`）、自引用表。
 - SQL 全部参数化，标识符统一加引号。
-- `--apply` 实际提交删除；不加时跑完整条链后回滚（默认演练）。
+- `--apply` 实际提交删除（提交前需输入 `y` 确认）；不加时跑完整条链后回滚（默认演练）。
 - 结束时按表汇总删除行数。
 
 ## 构建
@@ -40,7 +40,8 @@ pg-tools [OPTION]... <table> <column> <value>
 |---|---|---|
 | `--dsn` | `$DATABASE_URL` | 连接串，URL 或 keyword/value 格式均可 |
 | `--strategy` | `plan` | `plan` 或 `detail` |
-| `--apply` | `false` | 提交删除；不加时执行完整条链后回滚 |
+| `--apply` | `false` | 提交删除；不加时执行完整条链后回滚；提交前需输入 y 确认 |
+| `--yes` | `false` | 跳过 y/n 确认，供自动化使用 |
 | `--max-statements` | `1000` | DELETE 语句硬上限，防止外键环路无限递归 |
 | `--version` | - | 打印版本并退出 |
 | `--help` | - | 打印帮助并退出 |
@@ -73,9 +74,12 @@ pg-tools --dsn "$DATABASE_URL" --strategy detail --apply public.orders id 42
 
 # 指定 schema
 pg-tools --dsn "$DATABASE_URL" --apply app.orders id 42
+
+# 自动化：跳过确认（先跑一次演练看清范围）
+pg-tools --dsn "$DATABASE_URL" --apply --yes public.orders id 42
 ```
 
-进度和每一条 DELETE 打印到 stderr，最终汇总打印到 stdout。退出码：`0` 成功，`1` 运行失败（已回滚），`2` 参数错误。
+进度和每一条 DELETE 打印到 stderr，最终汇总打印到 stdout。退出码：`0` 成功，`1` 运行失败（已回滚）或未确认删除，`2` 参数错误。
 
 `plan` 模式启动时会打印删除顺序：
 
@@ -101,7 +105,8 @@ delete order: public.order_items, public.orders, public.users
 - 需要对目标表及其子表的 `DELETE` 权限，以及读取 `pg_constraint`（默认可用）。
 - 所有值走绑定参数；表名、列名经 `pgx.Identifier` 引用，不拼接用户输入。
 - 任何一步失败都会整体回滚，不会留下删了一半的数据。
-- 生产库默认就是演练，确认删除范围后再加 `--apply`。
+- 生产库默认就是演练，确认删除范围后再加 `--apply`；`--apply` 会要求输入 `y`。
+- stdin 非交互或读到 EOF 时按拒绝处理，退出码 `1`，不执行任何语句；自动化场景显式加 `--yes`。
 
 ## 测试
 

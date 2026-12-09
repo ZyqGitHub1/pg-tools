@@ -16,7 +16,7 @@ pg-tools --dsn "postgres://user:pass@localhost:5432/mydb?sslmode=disable" --appl
   - `detail`: reproduces the original TS script by parsing the key value out of the PostgreSQL error detail and recursing.
 - Supports `schema.table` names, composite foreign keys (`plan`) and self-referencing tables.
 - Parameterized SQL; identifiers are always quoted.
-- `--apply` commits the deletes; without it the whole chain runs and is rolled back (dry run by default).
+- `--apply` commits the deletes after a y/n prompt; without it the whole chain runs and is rolled back (dry run by default).
 - Prints a per-table row count when done.
 
 ## Build
@@ -40,7 +40,8 @@ pg-tools [OPTION]... <table> <column> <value>
 |---|---|---|
 | `--dsn` | `$DATABASE_URL` | Connection string, URL or keyword/value form |
 | `--strategy` | `plan` | `plan` or `detail` |
-| `--apply` | `false` | Commit the deletes; otherwise the chain is rolled back |
+| `--apply` | `false` | Commit the deletes; otherwise the chain is rolled back; asks for y first |
+| `--yes` | `false` | Skip the y/n confirmation, for automation |
 | `--max-statements` | `1000` | Hard cap on DELETE statements, guards against FK cycles |
 | `--version` | - | Print the version and exit |
 | `--help` | - | Print this help and exit |
@@ -73,9 +74,12 @@ pg-tools --dsn "$DATABASE_URL" --strategy detail --apply public.orders id 42
 
 # Schema-qualified table
 pg-tools --dsn "$DATABASE_URL" --apply app.orders id 42
+
+# Automation: skip the prompt (dry-run the scope first)
+pg-tools --dsn "$DATABASE_URL" --apply --yes public.orders id 42
 ```
 
-Progress and every DELETE go to stderr; the final summary goes to stdout. Exit codes: `0` success, `1` runtime failure (rolled back), `2` usage error.
+Progress and every DELETE go to stderr; the final summary goes to stdout. Exit codes: `0` success, `1` runtime failure (rolled back) or declined confirmation, `2` usage error.
 
 `plan` mode prints the deletion order at startup:
 
@@ -101,7 +105,8 @@ delete order: public.order_items, public.orders, public.users
 - Requires `DELETE` on the target and child tables, plus read access to `pg_constraint` (granted by default).
 - All values are bound parameters; table and column names go through `pgx.Identifier`, never user input.
 - Any failure rolls back the whole transaction, so data is never left half-deleted.
-- On production the default is already a dry run; add `--apply` once the scope is confirmed.
+- On production the default is already a dry run; add `--apply` once the scope is confirmed, and answer `y` to its prompt.
+- A non-interactive stdin or EOF counts as a no: exit code `1`, no statement runs. Pass `--yes` explicitly in automation.
 
 ## Tests
 

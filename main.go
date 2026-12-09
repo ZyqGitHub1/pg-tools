@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -17,6 +18,7 @@ var version = "0.1.0"
 func main() {
 	dsn := flag.String("dsn", os.Getenv("DATABASE_URL"), "PostgreSQL connection string (default: $DATABASE_URL)")
 	apply := flag.Bool("apply", false, "commit the deletes; without it the chain runs in a transaction, then rolls back")
+	yes := flag.Bool("yes", false, "skip the [y/N] confirmation (only matters with --apply)")
 	maxStatements := flag.Int("max-statements", 1000, "hard cap on executed DELETE statements, guards against foreign key cycles")
 	strategy := flag.String("strategy", "plan", "cascade strategy: plan (topological FK snapshot) or detail (parse the FK error detail, like the original TS script)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
@@ -30,6 +32,7 @@ through a foreign key, in one transaction. Everything is rolled back unless
   --dsn=DSN            PostgreSQL connection string (default: $DATABASE_URL)
   --strategy=MODE      plan (default) or detail
   --apply              commit the deletes
+  --yes                skip the [y/N] confirmation
   --max-statements=N   DELETE statement cap (default 1000)
   --version            print the version and exit
   --help               print this help
@@ -50,12 +53,28 @@ Both --flag=VALUE and --flag VALUE are accepted; -- ends option parsing.
 		fmt.Fprintf(os.Stderr, "unknown --strategy %q, want plan or detail\n", *strategy)
 		os.Exit(2)
 	}
+	if *apply && !*yes && !confirm(os.Stdin, os.Stderr, flag.Arg(0), flag.Arg(1), flag.Arg(2)) {
+		fmt.Fprintln(os.Stderr, "aborted, nothing deleted")
+		os.Exit(1)
+	}
 
 	err := run(context.Background(), *dsn, flag.Arg(0), flag.Arg(1), flag.Arg(2), *strategy, !*apply, *maxStatements)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+// confirm asks before committing; anything but y/yes, including EOF on a
+// non-interactive stdin, is a no.
+func confirm(r io.Reader, out io.Writer, table, column, value string) bool {
+	fmt.Fprintf(out, "delete %s where %s = %s and every row blocking it? [y/N] ", table, column, value)
+	var answer string
+	if _, err := fmt.Fscanln(r, &answer); err != nil {
+		return false
+	}
+	answer = strings.ToLower(answer)
+	return answer == "y" || answer == "yes"
 }
 
 func run(ctx context.Context, dsn, table, column, value, strategy string, dryRun bool, maxStatements int) error {

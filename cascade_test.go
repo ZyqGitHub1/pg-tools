@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -224,6 +225,25 @@ UPDATE `+schema+`.cyc_a SET b_id = 1;
 	}
 	assertCount(t, ctx, conn, schema+".cyc_a", 1)
 	assertCount(t, ctx, conn, schema+".cyc_b", 1)
+}
+
+func TestConfirm(t *testing.T) {
+	cases := map[string]bool{
+		"y\n":          true,
+		"Y\n":          true,
+		"yes\n":        true,
+		"YES\n":        true,
+		"n\n":          false,
+		"no\n":         false,
+		"\n":           false,
+		"":             false, // EOF: non-interactive stdin must not delete
+		"yes please\n": false,
+	}
+	for input, want := range cases {
+		if got := confirm(strings.NewReader(input), io.Discard, "t", "id", "1"); got != want {
+			t.Errorf("confirm(%q) = %v, want %v", input, got, want)
+		}
+	}
 }
 
 func newTestSchema(t *testing.T, ctx context.Context, conn *pgx.Conn) string {
