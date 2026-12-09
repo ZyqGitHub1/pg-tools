@@ -16,13 +16,26 @@ var version = "0.1.0"
 
 func main() {
 	dsn := flag.String("dsn", os.Getenv("DATABASE_URL"), "PostgreSQL connection string (default: $DATABASE_URL)")
-	dryRun := flag.Bool("dry-run", false, "run the whole chain in a transaction, then roll it back")
+	apply := flag.Bool("apply", false, "commit the deletes; without it the chain runs in a transaction, then rolls back")
 	maxStatements := flag.Int("max-statements", 1000, "hard cap on executed DELETE statements, guards against foreign key cycles")
 	strategy := flag.String("strategy", "plan", "cascade strategy: plan (topological FK snapshot) or detail (parse the FK error detail, like the original TS script)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: %s [flags] <table> <column> <value>\n", os.Args[0])
-		flag.PrintDefaults()
+		fmt.Fprint(os.Stderr, `usage: pg-tools [OPTION]... <table> <column> <value>
+
+Deletes the rows matching <column> = <value> plus every row that blocks it
+through a foreign key, in one transaction. Everything is rolled back unless
+--apply is given.
+
+  --dsn=DSN            PostgreSQL connection string (default: $DATABASE_URL)
+  --strategy=MODE      plan (default) or detail
+  --apply              commit the deletes
+  --max-statements=N   DELETE statement cap (default 1000)
+  --version            print the version and exit
+  --help               print this help
+
+Both --flag=VALUE and --flag VALUE are accepted; -- ends option parsing.
+`)
 	}
 	flag.Parse()
 	if *showVersion {
@@ -34,11 +47,11 @@ func main() {
 		os.Exit(2)
 	}
 	if *strategy != "plan" && *strategy != "detail" {
-		fmt.Fprintf(os.Stderr, "unknown -strategy %q, want plan or detail\n", *strategy)
+		fmt.Fprintf(os.Stderr, "unknown --strategy %q, want plan or detail\n", *strategy)
 		os.Exit(2)
 	}
 
-	err := run(context.Background(), *dsn, flag.Arg(0), flag.Arg(1), flag.Arg(2), *strategy, *dryRun, *maxStatements)
+	err := run(context.Background(), *dsn, flag.Arg(0), flag.Arg(1), flag.Arg(2), *strategy, !*apply, *maxStatements)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)

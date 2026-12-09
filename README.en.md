@@ -5,7 +5,7 @@ English | [中文](README.md)
 A recursive delete CLI for PostgreSQL: deletes referencing rows first, then the target row, all inside a single transaction.
 
 ```bash
-pg-tools -dsn "postgres://user:pass@localhost:5432/mydb?sslmode=disable" public.orders id 42
+pg-tools --dsn "postgres://user:pass@localhost:5432/mydb?sslmode=disable" --apply public.orders id 42
 ```
 
 ## Features
@@ -16,7 +16,7 @@ pg-tools -dsn "postgres://user:pass@localhost:5432/mydb?sslmode=disable" public.
   - `detail`: reproduces the original TS script by parsing the key value out of the PostgreSQL error detail and recursing.
 - Supports `schema.table` names, composite foreign keys (`plan`) and self-referencing tables.
 - Parameterized SQL; identifiers are always quoted.
-- `-dry-run` executes the whole chain and rolls it back.
+- `--apply` commits the deletes; without it the whole chain runs and is rolled back (dry run by default).
 - Prints a per-table row count when done.
 
 ## Build
@@ -33,16 +33,19 @@ go build -ldflags "-X main.version=0.1.0" -o pg-tools .
 ## Usage
 
 ```
-pg-tools [flags] <table> <column> <value>
+pg-tools [OPTION]... <table> <column> <value>
 ```
 
 | Flag | Default | Description |
 |---|---|---|
-| `-dsn` | `$DATABASE_URL` | Connection string, URL or keyword/value form |
-| `-strategy` | `plan` | `plan` or `detail` |
-| `-dry-run` | `false` | Execute the whole chain, then roll back |
-| `-max-statements` | `1000` | Hard cap on DELETE statements, guards against FK cycles |
-| `-version` | - | Print the version and exit |
+| `--dsn` | `$DATABASE_URL` | Connection string, URL or keyword/value form |
+| `--strategy` | `plan` | `plan` or `detail` |
+| `--apply` | `false` | Commit the deletes; otherwise the chain is rolled back |
+| `--max-statements` | `1000` | Hard cap on DELETE statements, guards against FK cycles |
+| `--version` | - | Print the version and exit |
+| `--help` | - | Print this help and exit |
+
+`--flag VALUE` and `--flag=VALUE` are equivalent; everything after `--` is treated as positional. Options must come before the positional arguments.
 
 Using the environment variable:
 
@@ -59,14 +62,17 @@ $env:DATABASE_URL = "postgres://user:pass@localhost:5432/mydb?sslmode=disable"
 Examples:
 
 ```bash
-# Rehearse: print the plan, then roll back
-pg-tools -dsn "$DATABASE_URL" -dry-run public.orders id 42
+# Dry run by default: print the plan and row counts, then roll back
+pg-tools --dsn "$DATABASE_URL" public.orders id 42
+
+# Commit once the scope looks right
+pg-tools --dsn "$DATABASE_URL" --apply public.orders id 42
 
 # Reproduce the TS error-detail strategy
-pg-tools -dsn "$DATABASE_URL" -strategy detail public.orders id 42
+pg-tools --dsn "$DATABASE_URL" --strategy detail --apply public.orders id 42
 
 # Schema-qualified table
-pg-tools -dsn "$DATABASE_URL" app.orders id 42
+pg-tools --dsn "$DATABASE_URL" --apply app.orders id 42
 ```
 
 Progress and every DELETE go to stderr; the final summary goes to stdout. Exit codes: `0` success, `1` runtime failure (rolled back), `2` usage error.
@@ -95,7 +101,7 @@ delete order: public.order_items, public.orders, public.users
 - Requires `DELETE` on the target and child tables, plus read access to `pg_constraint` (granted by default).
 - All values are bound parameters; table and column names go through `pgx.Identifier`, never user input.
 - Any failure rolls back the whole transaction, so data is never left half-deleted.
-- On production, run with `-dry-run` first to check the scope.
+- On production the default is already a dry run; add `--apply` once the scope is confirmed.
 
 ## Tests
 
@@ -116,7 +122,7 @@ Each test creates a temporary schema `pgtools_test_<nanos>` and drops it with `D
 ## Known limitations
 
 - `plan`: mutually referencing tables (cycles) cannot be ordered and fail immediately; self-referencing trees use fallback recursion, so the statement count grows with tree depth.
-- `detail`: single-column foreign keys only; depends on the human-readable `DETAIL` format; values containing `)` are truncated; cycles are only caught by `-max-statements`.
+- `detail`: single-column foreign keys only; depends on the human-readable `DETAIL` format; values containing `)` are truncated; cycles are only caught by `--max-statements`.
 - `DEFERRABLE INITIALLY DEFERRED` foreign keys are checked at commit, so no recursion is triggered; the run fails at commit and rolls back.
 - Rows kept by `ON DELETE SET NULL/DEFAULT` survive and are not counted in the summary.
 - A `.` in a table or column name is treated as the schema separator; identifiers that contain a literal dot are not supported.
