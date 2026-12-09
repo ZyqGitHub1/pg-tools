@@ -14,9 +14,10 @@ pg-tools --dsn "postgres://user:pass@localhost:5432/mydb?sslmode=disable" --appl
 - Two strategies:
   - `plan` (default): reads all foreign keys at startup, topologically sorts them and deletes children before parents.
   - `detail`: reproduces the original TS script by parsing the key value out of the PostgreSQL error detail and recursing.
-- Supports `schema.table` names, composite foreign keys (`plan`) and self-referencing tables.
+- Supports `schema.table` names (unqualified names resolve through `search_path`), composite foreign keys (`plan`) and self-referencing tables.
 - Parameterized SQL; identifiers are always quoted.
 - `--apply` commits the deletes after a y/n prompt; without it the whole chain runs and is rolled back (dry run by default).
+- `--analyze` prints the per-table row counts and sends no DELETE at all (read-only; works on replicas or with SELECT-only grants).
 - Prints a per-table row count when done.
 
 ## Build
@@ -41,6 +42,7 @@ pg-tools [OPTION]... <table> <column> <value>
 | `--dsn` | `$DATABASE_URL` | Connection string, URL or keyword/value form |
 | `--strategy` | `plan` | `plan` or `detail` |
 | `--apply` | `false` | Commit the deletes; otherwise the chain is rolled back; asks for y first |
+| `--analyze` | `false` | Count only, writes nothing, plan strategy only; conflicts with `--apply` |
 | `--yes` | `false` | Skip the y/n confirmation, for automation |
 | `--max-statements` | `1000` | Hard cap on DELETE statements, guards against FK cycles |
 | `--version` | - | Print the version and exit |
@@ -75,6 +77,9 @@ pg-tools --dsn "$DATABASE_URL" --strategy detail --apply public.orders id 42
 # Schema-qualified table
 pg-tools --dsn "$DATABASE_URL" --apply app.orders id 42
 
+# Count only, without writing anything (SELECT only)
+pg-tools --dsn "$DATABASE_URL" --analyze public.orders id 42
+
 # Automation: skip the prompt (dry-run the scope first)
 pg-tools --dsn "$DATABASE_URL" --apply --yes public.orders id 42
 ```
@@ -86,6 +91,16 @@ Progress and every DELETE go to stderr; the final summary goes to stdout. Exit c
 ```
 delete order: public.order_items, public.orders, public.users
 ```
+
+## Three ways to run
+
+| Mode | SQL sent | Data |
+|---|---|---|
+| Default (dry run) | Real DELETEs, then one rollback | Unchanged, holds write locks briefly |
+| `--analyze` | `SELECT count(*)` only | Unchanged, read-only |
+| `--apply` | DELETEs, then commit | Really deleted |
+
+`--analyze` requires `--strategy plan` and cannot be combined with `--apply`.
 
 ## Strategy comparison
 

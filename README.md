@@ -14,9 +14,10 @@ pg-tools --dsn "postgres://user:pass@localhost:5432/mydb?sslmode=disable" --appl
 - 两种策略：
   - `plan`（默认）：启动时读取全部外键并拓扑排序，按"子表在前"的顺序执行。
   - `detail`：复刻原 TS 脚本，撞外键错误后从 PostgreSQL 错误详情里解析键值，递归删除。
-- 支持 `schema.table` 形式的表名、复合外键（`plan`）、自引用表。
+- 支持 `schema.table` 形式的表名（不带 schema 时按 `search_path` 解析）、复合外键（`plan`）、自引用表。
 - SQL 全部参数化，标识符统一加引号。
 - `--apply` 实际提交删除（提交前需输入 `y` 确认）；不加时跑完整条链后回滚（默认演练）。
+- `--analyze` 只统计各表要删的行数，不发任何 DELETE（只读，适合只读副本或只有 SELECT 权限的库）。
 - 结束时按表汇总删除行数。
 
 ## 构建
@@ -41,6 +42,7 @@ pg-tools [OPTION]... <table> <column> <value>
 | `--dsn` | `$DATABASE_URL` | 连接串，URL 或 keyword/value 格式均可 |
 | `--strategy` | `plan` | `plan` 或 `detail` |
 | `--apply` | `false` | 提交删除；不加时执行完整条链后回滚；提交前需输入 y 确认 |
+| `--analyze` | `false` | 只统计不写入，仅支持 `--strategy plan`；与 `--apply` 互斥 |
 | `--yes` | `false` | 跳过 y/n 确认，供自动化使用 |
 | `--max-statements` | `1000` | DELETE 语句硬上限，防止外键环路无限递归 |
 | `--version` | - | 打印版本并退出 |
@@ -75,6 +77,9 @@ pg-tools --dsn "$DATABASE_URL" --strategy detail --apply public.orders id 42
 # 指定 schema
 pg-tools --dsn "$DATABASE_URL" --apply app.orders id 42
 
+# 只统计，不写任何东西（只发 SELECT）
+pg-tools --dsn "$DATABASE_URL" --analyze public.orders id 42
+
 # 自动化：跳过确认（先跑一次演练看清范围）
 pg-tools --dsn "$DATABASE_URL" --apply --yes public.orders id 42
 ```
@@ -86,6 +91,16 @@ pg-tools --dsn "$DATABASE_URL" --apply --yes public.orders id 42
 ```
 delete order: public.order_items, public.orders, public.users
 ```
+
+## 三种执行方式
+
+| 方式 | 发出的 SQL | 数据 |
+|---|---|---|
+| 默认（dry-run） | 真实 DELETE，最后整体回滚 | 不变，期间会短暂持写锁 |
+| `--analyze` | 只有 `SELECT count(*)` | 不变，只读 |
+| `--apply` | DELETE 后提交 | 真正删除 |
+
+`--analyze` 只支持 `--strategy plan`，且不能和 `--apply` 同时使用。
 
 ## 两种策略对比
 
